@@ -55,7 +55,6 @@ void process_serial_command(const char* cmd) {
     strncpy(buffer, cmd, sizeof(buffer) - 1);
     buffer[sizeof(buffer) - 1] = '\0';
 
-    // Remove trailing newline / carriage return
     char* p = buffer + strlen(buffer) - 1;
     while (p >= buffer && (*p == '\r' || *p == '\n' || *p == ' ')) {
         *p = '\0';
@@ -75,14 +74,14 @@ void process_serial_command(const char* cmd) {
     else if (strcasecmp(command, "forward") == 0 || strcasecmp(command, "fwd") == 0) {
         float sec = (num_args >= 2) ? atof(arg1) : 2.0f;
         if (sec <= 0) sec = 2.0f;
-        global_joy.lx = 128; global_joy.ly = 0; global_joy.rx = 128; global_joy.ry = 128; // ly = 0 (FORWARD)
+        global_joy.lx = 128; global_joy.ly = 0; global_joy.rx = 128; global_joy.ry = 128;
         timed_action_end = (esp_timer_get_time() / 1000) + (int64_t)(sec * 1000.0f);
         printf("[OK] Driving FORWARD for %.1f seconds...\n", sec);
     } 
     else if (strcasecmp(command, "backward") == 0 || strcasecmp(command, "back") == 0) {
         float sec = (num_args >= 2) ? atof(arg1) : 2.0f;
         if (sec <= 0) sec = 2.0f;
-        global_joy.lx = 128; global_joy.ly = 255; global_joy.rx = 128; global_joy.ry = 128; // ly = 255 (BACKWARD)
+        global_joy.lx = 128; global_joy.ly = 255; global_joy.rx = 128; global_joy.ry = 128;
         timed_action_end = (esp_timer_get_time() / 1000) + (int64_t)(sec * 1000.0f);
         printf("[OK] Driving BACKWARD for %.1f seconds...\n", sec);
     } 
@@ -147,7 +146,7 @@ void process_serial_command(const char* cmd) {
         printf("  Headlight:         %s\n", headlight_state ? "ON" : "OFF");
         printf("  Line Follower:     %s\n", line_follower_state ? "ACTIVE" : "OFF");
         printf("  Wi-Fi AP Active:   %s\n", is_ap_mode_active ? "YES" : "NO");
-        printf("  ESP-NOW Direct:    %s\n", has_espnow_peer ? "CONNECTED" : "WAITING");
+        printf("  ESP-NOW Direct:    %s\n", has_espnow_peer ? "CONNECTED" : "LISTENING");
         printf("  Joystick Axes:     LX=%d LY=%d RX=%d RY=%d Btns=0x%02X\n", global_joy.lx, global_joy.ly, global_joy.rx, global_joy.ry, global_joy.btns);
         printf("--------------------------------\n\n");
     } 
@@ -160,10 +159,8 @@ void console_task(void *pv) {
     char rx_buf[128];
     int pos = 0;
     
-    // Set non-blocking input for standard input
     fcntl(fileno(stdin), F_SETFL, O_NONBLOCK);
 
-    // Print full command cheat sheet automatically upon connection/boot
     print_cheatsheet();
     printf("pycar> ");
     fflush(stdout);
@@ -203,7 +200,6 @@ void car_control_task(void *pv) {
     while (1) {
         int64_t now_ms = esp_timer_get_time() / 1000;
 
-        // Check timed serial command duration
         if (timed_action_end > 0 && now_ms >= timed_action_end) {
             timed_action_end = 0;
             global_joy.lx = 128;
@@ -214,7 +210,7 @@ void car_control_task(void *pv) {
             fflush(stdout);
         }
 
-        // SAFETY WATCHDOG: If no remote command (BLE/WiFi/ESP-NOW) received for > 600ms, automatically stop motors!
+        // Failsafe watchdog: stop motors if remote packets cease for > 600ms
         if (timed_action_end == 0 && !line_follower_state && last_remote_cmd_time > 0) {
             if (now_ms - last_remote_cmd_time > 600) {
                 if (global_joy.lx != 128 || global_joy.ly != 128 || global_joy.rx != 128 || global_joy.ry != 128) {
@@ -223,7 +219,7 @@ void car_control_task(void *pv) {
                     global_joy.rx = 128;
                     global_joy.ry = 128;
                     global_joy.btns = 8;
-                    ESP_LOGW(TAG, "[SAFETY WATCHDOG] Connection lost or idle timeout! Motors stopped.");
+                    ESP_LOGW(TAG, "[SAFETY WATCHDOG] Remote connection idle. Motors stopped.");
                 }
             }
         }
@@ -232,21 +228,21 @@ void car_control_task(void *pv) {
         
         display_update(
             is_ap_mode_active,
-            !is_ap_mode_active, // Show BLE indicator if not AP (Fallback)
+            true, // BLE always available
             line_follower_state,
             headlight_state,
             current_distance,
             line_follower_gap,
-            s_forward, s_backward, s_left, s_right
+            s_forward, s_backward, s_left, s_right,
+            has_espnow_peer
         );
 
-        // Periodically log live status every 5 seconds
         if (now_ms - last_log_time >= 5000) {
-            ESP_LOGI(TAG, "[TELEMETRY] Dist: %.1f cm | Mode: %s | Headlight: %s | LineFollow: %s",
+            ESP_LOGI(TAG, "[TELEMETRY] Dist: %.1f cm | Mode: %s | ESP-NOW: %s | Headlight: %s",
                      current_distance,
-                     is_ap_mode_active ? "AP/STA Network" : "ESP-NOW Direct",
-                     headlight_state ? "ON" : "OFF",
-                     line_follower_state ? "ACTIVE" : "OFF");
+                     is_ap_mode_active ? "APSTA Mode" : "STA Mode",
+                     has_espnow_peer ? "ACTIVE" : "LISTENING",
+                     headlight_state ? "ON" : "OFF");
             last_log_time = now_ms;
         }
         
@@ -263,22 +259,22 @@ extern "C" void app_main(void) {
 
     display_init();
     car_hardware_init();
-    comms_espnow_init();
     
-    // Launch Serial Console Task
+    // 1. Start ESP-NOW on Channel 1
+    comms_espnow_init();
+
+    // 2. Start BLE Peripheral Host
+    comms_ble_init();
+
+    // 3. Start Wi-Fi Access Point in APSTA mode so ESP-NOW (STA) & AP coexist on Channel 1
+    is_ap_mode_active = true;
+    comms_wifi_ap_init();
+
+    // 4. Launch interactive serial shell
     xTaskCreate(console_task, "console_task", 4096, NULL, 4, NULL);
 
-    ESP_LOGI(TAG, "Waiting 3 seconds for ESP-NOW Peer...");
-    vTaskDelay(pdMS_TO_TICKS(3000));
-    
-    if (!has_espnow_peer) {
-        ESP_LOGW(TAG, "ESP-NOW Timeout! Booting BLE and Wi-Fi Captive Portal.");
-        is_ap_mode_active = true;
-        comms_ble_init();
-        comms_wifi_ap_init();
-    } else {
-        ESP_LOGI(TAG, "ESP-NOW Connected! Disabling heavy networks to save power.");
-    }
-
+    // 5. Launch main motor & display control loop
     xTaskCreatePinnedToCore(car_control_task, "car_ctrl", 4096, NULL, 5, NULL, 1);
+
+    ESP_LOGI(TAG, "PyCar Ready. Listening for EspWatch / pyController / BLE / Web Dashboard.");
 }

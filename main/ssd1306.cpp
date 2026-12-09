@@ -1,4 +1,3 @@
-
 #include "main.h"
 #include "driver/i2c.h"
 #include <string.h>
@@ -39,19 +38,10 @@ void display_init() {
         0xDA, 0x12, 0xD5, 0x80, 0xD9, 0xF1, 0xDB, 0x30, 0x81, 0xFF,
         0xA4, 0xA6, 0x8D, 0x14, 0xAF
     };
-    for (int i = 0; i < sizeof(init_cmds); i++) i2c_cmd(init_cmds[i]);
+    for (int i = 0; i < (int)sizeof(init_cmds); i++) i2c_cmd(init_cmds[i]);
     memset(buffer, 0, sizeof(buffer));
 }
 
-static void draw_rect(int x, int y, int w, int h) {
-    for (int i = x; i < x + w; i++) {
-        for (int j = y; j < y + h; j++) {
-            if (i >= 0 && i < 128 && j >= 0 && j < 64) buffer[i + (j / 8) * 128] |= (1 << (j % 8));
-        }
-    }
-}
-
-// Ultra-minimal 5x7 font data for textual replication of the Python UI
 static const uint8_t font5x7[][5] = {
     {0x00,0x00,0x00,0x00,0x00}, /* Space */
     {0x3e,0x51,0x49,0x45,0x3e}, /* 0 */
@@ -88,7 +78,7 @@ static const uint8_t font5x7[][5] = {
     {0x7f,0x08,0x14,0x22,0x41}, /* K */
     {0x7f,0x04,0x08,0x10,0x7f}, /* N */
     {0x01,0x02,0x7c,0x02,0x01}, /* T */
-    {0x7f,0x10,0x28,0x44,0x00}, /* k (hack for lowercase) */
+    {0x7f,0x10,0x28,0x44,0x00}, /* k */
 };
 
 static void draw_char(int x, int y, char c) {
@@ -118,14 +108,15 @@ static void draw_str(int x, int y, const char* str) {
     while (*str) { draw_char(x, y, *str++); x += 6; }
 }
 
-void display_update(bool wifi_on, bool ble_on, bool line_on, bool light_on, float dist, float gap, bool fw, bool bw, bool lt, bool rt) {
+void display_update(bool wifi_on, bool ble_on, bool line_on, bool light_on, float dist, float gap, bool fw, bool bw, bool lt, bool rt, bool espnow_on) {
     memset(buffer, 0, sizeof(buffer));
 
-    // Replication of UI grid lines
-    for(int i=0; i<64; i++) { buffer[16 + (i/8)*128] |= (1<<(i%8)); buffer[82 + (i/8)*128] |= (1<<(i%8)); }
-    for(int i=82; i<122; i++) { buffer[i + (32/8)*128] |= (1<<(32%8)); }
+    for (int i = 0; i < 64; i++) { buffer[16 + (i/8)*128] |= (1<<(i%8)); buffer[82 + (i/8)*128] |= (1<<(i%8)); }
+    for (int i = 82; i < 122; i++) { buffer[i + (32/8)*128] |= (1<<(32%8)); }
 
-    if (wifi_on) draw_str(0, 1, "WIFI");
+    if (espnow_on) draw_str(0, 1, "NOW");
+    else if (wifi_on) draw_str(0, 1, "WIFI");
+
     if (ble_on)  draw_str(0, 17, "BLE");
     if (line_on) draw_str(0, 31, "LINE");
     if (light_on)draw_str(1, 47, "LUM");

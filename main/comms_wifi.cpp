@@ -1,4 +1,3 @@
-// PyCarCpp/main/comms_wifi.cpp
 #include "main.h"
 #include "esp_wifi.h"
 #include "esp_http_server.h"
@@ -98,7 +97,6 @@ void process_remote_command(const char* payload) {
     cJSON *act = cJSON_GetObjectItem(json, "action");
     cJSON *a_num = cJSON_GetObjectItem(json, "a");
     
-    // Map BLE numerical codes back to English words for backwards compatibility & REPL clarity
     if (act && act->valuestring) {
         a = act->valuestring;
     } else if (a_num && cJSON_IsNumber(a_num)) {
@@ -114,9 +112,8 @@ void process_remote_command(const char* payload) {
     }
     
     if (a) {
-        ESP_LOGI(TAG, "Parsed Action: %s", a); // Display the English translation to the REPL Console
+        ESP_LOGI(TAG, "Parsed Action: %s", a);
         
-        // When using explicit buttons/actions, completely reset the gamepad state so no leftover controller rotation interrupts it
         if (strcmp(a, "forward") == 0)                                 { global_joy.lx = 128; global_joy.ly = 0;   global_joy.rx = 128; global_joy.ry = 128; global_joy.btns = 8; }
         else if (strcmp(a, "backward") == 0 || strcmp(a, "back") == 0) { global_joy.lx = 128; global_joy.ly = 255; global_joy.rx = 128; global_joy.ry = 128; global_joy.btns = 8; }
         else if (strcmp(a, "left") == 0)                               { global_joy.lx = 0;   global_joy.ly = 128; global_joy.rx = 128; global_joy.ry = 128; global_joy.btns = 8; }
@@ -125,7 +122,6 @@ void process_remote_command(const char* payload) {
         else if (strcmp(a, "light") == 0)                              { car_set_headlight(!headlight_state); }
         else if (strcmp(a, "line") == 0)                               { car_set_line_follower(!line_follower_state); }
     } else {
-        // Fallback parsers check for both explicit ("lx") and shortened BLE keys ("x") 
         cJSON *lx = cJSON_GetObjectItem(json, "lx"); if (!lx) lx = cJSON_GetObjectItem(json, "x");
         if (lx) global_joy.lx = lx->valueint;
         
@@ -157,7 +153,6 @@ static esp_err_t ws_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-// HTTP POST Handler for HTTP App Controls
 static esp_err_t http_post_handler(httpd_req_t *req) {
     char buf[512] = {0};
     int total_len = req->content_len;
@@ -184,7 +179,6 @@ static esp_err_t http_post_handler(httpd_req_t *req) {
     return ESP_OK;
 }
 
-// HTTP GET Action Handler
 static esp_err_t http_get_action_handler(httpd_req_t *req) {
     char qbuf[256] = {0};
     if (httpd_req_get_url_query_str(req, qbuf, sizeof(qbuf)) == ESP_OK) {
@@ -254,9 +248,6 @@ void comms_wifi_ap_init() {
         ap_netif = esp_netif_create_default_wifi_ap();
     }
     
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    esp_wifi_init(&cfg);
-    
     esp_netif_ip_info_t ip_info;
     IP4_ADDR(&ip_info.ip, 192, 168, 4, 1);
     IP4_ADDR(&ip_info.gw, 192, 168, 4, 1);
@@ -268,12 +259,15 @@ void comms_wifi_ap_init() {
     wifi_config_t ap_config = {};
     strcpy((char*)ap_config.ap.ssid, "pyCar_AP");
     ap_config.ap.ssid_len = strlen("pyCar_AP");
+    ap_config.ap.channel = 1;
     ap_config.ap.authmode = WIFI_AUTH_OPEN;
     ap_config.ap.max_connection = 4;
     
-    esp_wifi_set_mode(WIFI_MODE_AP);
+    // Coexist as AP + STA so ESP-NOW keeps listening on Channel 1 (STA)
+    esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &ap_config);
     esp_wifi_start();
+    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
 
     xTaskCreate(dns_server_task, "dns_task", 4096, NULL, 5, NULL);
 
@@ -313,7 +307,7 @@ void comms_wifi_ap_init() {
         httpd_register_uri_handler(server, &uri_post);
         httpd_register_uri_handler(server, &uri_fallback);
     }
-    ESP_LOGI(TAG, "Wi-Fi Access Point 'pyCar_AP' started at 192.168.4.1");
+    ESP_LOGI(TAG, "Wi-Fi Access Point 'pyCar_AP' started at 192.168.4.1 (Channel 1, APSTA)");
 }
 
 void comms_wifi_sta_connect(const char* ssid, const char* pass) {
@@ -322,9 +316,6 @@ void comms_wifi_sta_connect(const char* ssid, const char* pass) {
     if (!sta_netif) {
         sta_netif = esp_netif_create_default_wifi_sta();
     }
-
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    esp_wifi_init(&cfg);
 
     wifi_config_t sta_config = {};
     strncpy((char*)sta_config.sta.ssid, ssid, sizeof(sta_config.sta.ssid) - 1);
